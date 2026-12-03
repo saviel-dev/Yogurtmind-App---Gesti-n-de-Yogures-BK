@@ -130,7 +130,7 @@ export function getActivityDate(activity, today) {
 export function getMonthlySalesData(activities, today) {
   const dailySales = Array.from({ length: today.getDate() }, () => ({ amount: 0, count: 0 }));
   activities.forEach((activity) => {
-    if (activity.type !== 'Venta') return;
+    if (activity.type !== 'Venta' || activity.status === 'Anulada') return;
     const date = getActivityDate(activity, today);
     const amount = Number(activity.amount);
     if (

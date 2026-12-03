@@ -12,6 +12,8 @@ function ProductForm({ product, onClose, onSave }) {
     stock: product ? String(product.stock) : '',
     price: product ? String(product.price) : '',
   });
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const stock = Number(values.stock);
   const price = Number(values.price);
   const canSave = values.name.trim() !== ''
@@ -22,14 +24,22 @@ function ProductForm({ product, onClose, onSave }) {
     && Number.isFinite(price)
     && price >= 0;
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
     if (!canSave) return;
-    onSave({
-      name: values.name.trim(),
-      stock,
-      price,
-    });
+    setSaving(true);
+    setSaveError('');
+    try {
+      await onSave({
+        name: values.name.trim(),
+        stock,
+        price,
+      });
+    } catch (error) {
+      setSaveError(error.message || 'No se pudo guardar el producto.');
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
@@ -43,6 +53,7 @@ function ProductForm({ product, onClose, onSave }) {
           <button className="icon-button" type="button" aria-label="Cerrar formulario" onClick={onClose}><X size={16} aria-hidden="true" /></button>
         </header>
         <form className="modal-content" onSubmit={handleSubmit}>
+          {saveError && <p className="form-error" role="alert">{saveError}</p>}
           <label className="field">
             <span>Producto</span>
             <input
@@ -85,9 +96,9 @@ function ProductForm({ product, onClose, onSave }) {
               <X size={15} aria-hidden="true" />
               Cancelar
             </button>
-            <button className={`button action-button ${product ? 'action-button-edit' : 'action-button-create'}`} type="submit" disabled={!canSave}>
+            <button className={`button action-button ${product ? 'action-button-edit' : 'action-button-create'}`} type="submit" disabled={!canSave || saving}>
               {product ? <Save size={15} aria-hidden="true" /> : <Plus size={16} aria-hidden="true" />}
-              {product ? 'Guardar cambios' : 'Crear producto'}
+              {saving ? 'Guardando…' : product ? 'Guardar cambios' : 'Crear producto'}
             </button>
           </div>
         </form>
@@ -97,6 +108,21 @@ function ProductForm({ product, onClose, onSave }) {
 }
 
 function DeleteConfirmation({ count, onClose, onConfirm }) {
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+
+  async function handleConfirm() {
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      await onConfirm();
+    } catch (error) {
+      setDeleteError(error.message || 'No se pudieron eliminar los productos.');
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   return (
     <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <section className="modal panel" role="dialog" aria-modal="true" aria-labelledby="delete-product-title">
@@ -108,14 +134,15 @@ function DeleteConfirmation({ count, onClose, onConfirm }) {
           <button className="icon-button" type="button" aria-label="Cerrar confirmación" onClick={onClose}><X size={16} aria-hidden="true" /></button>
         </header>
         <div className="modal-content">
+          {deleteError && <p className="form-error" role="alert">{deleteError}</p>}
           <div className="modal-actions">
-            <button className="button action-button action-button-deselect" type="button" onClick={onClose}>
+            <button className="button action-button action-button-deselect" type="button" onClick={onClose} disabled={deleting}>
               <X size={15} aria-hidden="true" />
               Cancelar
             </button>
-            <button className="button action-button action-button-delete" type="button" onClick={onConfirm}>
+            <button className="button action-button action-button-delete" type="button" onClick={handleConfirm} disabled={deleting}>
               <Trash2 size={16} aria-hidden="true" />
-              Eliminar
+              {deleting ? 'Eliminando…' : 'Eliminar'}
             </button>
           </div>
         </div>
@@ -124,7 +151,7 @@ function DeleteConfirmation({ count, onClose, onConfirm }) {
   );
 }
 
-export default function InventoryPage({ products, onCreate, onUpdate, onDelete }) {
+export default function InventoryPage({ products, loading, loadError, onCreate, onUpdate, onDelete }) {
   const [selectedIds, setSelectedIds] = useState([]);
   const [page, setPage] = useState(1);
   const [formProduct, setFormProduct] = useState(undefined);
@@ -168,37 +195,37 @@ export default function InventoryPage({ products, onCreate, onUpdate, onDelete }
     setSelectedIds(allSelected ? [] : products.map((product) => product.id));
   }
 
-  function saveProduct(values) {
+  async function saveProduct(values) {
     if (formProduct) {
-      onUpdate(formProduct.id, values);
+      await onUpdate(formProduct.id, values);
     } else {
-      const createdProduct = onCreate(values);
-      if (!createdProduct) return;
+      const createdProduct = await onCreate(values);
       setRecentlyCreatedId(createdProduct.id);
       setPage(1);
     }
     setFormProduct(undefined);
   }
 
-  function deleteSelected() {
-    onDelete(selectedProducts.map((product) => product.id));
+  async function deleteSelected() {
+    await onDelete(selectedProducts.map((product) => product.id));
     setSelectedIds([]);
     setConfirmDelete(false);
   }
 
   return (
     <div className="page-content inventory-content">
+      {loadError && <p className="form-error" role="alert">{loadError}</p>}
       <div className="inventory-toolbar">
         <div className="inventory-actions">
-          <button className="button action-button action-button-create" type="button" onClick={() => setFormProduct(null)}>
+          <button className="button action-button action-button-create" type="button" onClick={() => setFormProduct(null)} disabled={loading || Boolean(loadError)}>
             <Plus size={16} aria-hidden="true" />
             Crear
           </button>
-          <button className="button action-button action-button-edit" type="button" disabled={selectedProducts.length !== 1} onClick={() => setFormProduct(selectedProducts[0])}>
+          <button className="button action-button action-button-edit" type="button" disabled={loading || Boolean(loadError) || selectedProducts.length !== 1} onClick={() => setFormProduct(selectedProducts[0])}>
             <Pencil size={15} aria-hidden="true" />
             Editar
           </button>
-          <button className="button action-button action-button-delete" type="button" disabled={selectedProducts.length === 0} onClick={() => setConfirmDelete(true)}>
+          <button className="button action-button action-button-delete" type="button" disabled={loading || Boolean(loadError) || selectedProducts.length === 0} onClick={() => setConfirmDelete(true)}>
             <Trash2 size={16} aria-hidden="true" />
             Eliminar
           </button>
@@ -242,7 +269,9 @@ export default function InventoryPage({ products, onCreate, onUpdate, onDelete }
               </tr>
             </thead>
             <tbody>
-              {pageProducts.length ? pageProducts.map((product) => (
+              {loading ? (
+                <tr><td className="empty-table-cell" colSpan="5">Cargando inventario…</td></tr>
+              ) : pageProducts.length ? pageProducts.map((product) => (
                 <tr
                   key={product.id}
                   className={recentlyCreatedId === product.id ? 'inventory-row-pop' : undefined}
@@ -264,7 +293,7 @@ export default function InventoryPage({ products, onCreate, onUpdate, onDelete }
                   <td className="align-right amount">{formatCurrency(product.price)}</td>
                 </tr>
               )) : (
-                <tr><td className="empty-table-cell" colSpan="5">No hay artículos. Usa «Crear» para agregar el primero.</td></tr>
+                <tr><td className="empty-table-cell" colSpan="5">{loadError || 'No hay artículos. Usa «Crear» para agregar el primero.'}</td></tr>
               )}
             </tbody>
           </table>

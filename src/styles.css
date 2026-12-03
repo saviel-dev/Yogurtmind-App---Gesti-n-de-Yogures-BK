@@ -1633,6 +1633,34 @@ tbody tr:hover {
   animation: toast-enter .18s ease-out;
 }
 
+.toast-message {
+  flex: 1;
+}
+
+.toast-action {
+  flex: 0 0 auto;
+  padding: 5px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--brand);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.toast-action:disabled {
+  opacity: .65;
+  cursor: wait;
+}
+
+.toast-with-action .toast-action {
+  margin-left: auto;
+}
+
+.toast-with-action .toast-close {
+  margin-left: 0;
+}
+
 .toast-success .toast-dot {
   background: var(--brand);
 }

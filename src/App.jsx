@@ -1,71 +1,92 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import ActionModal from './components/ActionModal.jsx';
 import Dashboard from './components/Dashboard.jsx';
 import DateTime from './components/DateTime.jsx';
 import LoginPage from './components/LoginPage.jsx';
 import Sidebar from './components/Sidebar.jsx';
 import ToastContainer from './components/ToastContainer.jsx';
+import { getSupabaseClient, isSupabaseConfigured, setAuthSessionPersistence } from './lib/supabase.js';
 import { createReportWorkbook } from './reportExport.js';
 import {
-  clearSession,
+  createProduct,
+  deleteProducts,
+  getCurrentBusinessId,
+  listProducts,
+  updateProduct,
+} from './services/inventoryService.js';
+import {
+  createInventoryAdjustment,
+  listInventoryAdjustments,
+} from './services/inventoryAdjustmentService.js';
+import {
   emptyKpis,
   formatCurrency,
-  getCustomerName,
-  mergeReceivableDescription,
-  normalizeCustomerName,
-  readSession,
   readBusinessSettings,
-  saveSession,
   saveBusinessSettings,
   setActiveCurrencySymbol,
-  VENEZUELA_WHATSAPP_PATTERN,
 } from './data.js';
+import {
+  createReceivable,
+  createReceivablePayment,
+  listReceivablePayments,
+  listReceivables,
+  undoReceivableCreation,
+} from './services/receivablesService.js';
+import { createSale, listSales, undoSaleCreation } from './services/salesService.js';
 
-function createActivityId(type, activities) {
-  const prefix = type === 'Venta' ? 'VNT' : type === 'Movimiento' ? 'MOV' : 'CXC';
-  const highest = activities.reduce((max, item) => {
-    if (!item.id.startsWith(`${prefix}-`)) return max;
-    return Math.max(max, Number(item.id.slice(prefix.length + 1)) || 0);
-  }, 0);
-  return `${prefix}-${String(highest + 1).padStart(4, '0')}`;
+function calculateCommercialKpis(activities, payments) {
+  const now = new Date();
+  const inCurrentMonth = (value) => {
+    const date = new Date(value);
+    return !Number.isNaN(date.getTime())
+      && date.getFullYear() === now.getFullYear()
+      && date.getMonth() === now.getMonth();
+  };
+  const salesThisMonth = activities.filter(
+    (item) => item.type === 'Venta' && item.status !== 'Anulada' && inCurrentMonth(item.createdAt),
+  );
+  const cashSales = salesThisMonth
+    .filter((sale) => sale.paid === 'contado')
+    .reduce((total, sale) => total + sale.amount, 0);
+  const paymentsThisMonth = payments
+    .filter((payment) => inCurrentMonth(payment.paid_at))
+    .reduce((total, payment) => total + payment.amount, 0);
+  const openReceivables = activities.filter((item) => (
+    item.type === 'Cuenta por cobrar' && item.amount > 0
+  ));
+
+  return {
+    ...emptyKpis,
+    salesCount: salesThisMonth.length,
+    salesAmount: salesThisMonth.reduce((total, sale) => total + sale.amount, 0),
+    collectedAmount: cashSales + paymentsThisMonth,
+    receivableCount: openReceivables.length,
+    receivableAmount: openReceivables.reduce((total, account) => total + account.amount, 0),
+  };
 }
 
-function ReceivableConfirmationModal({ pending, onCancel, onConfirm }) {
-  if (!pending) return null;
-
-  return (
-    <div className="modal-backdrop receivable-confirm-backdrop">
-      <section className="modal panel receivable-confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="receivable-confirm-title">
-        <header className="modal-heading">
-          <div>
-            <h2 id="receivable-confirm-title">Cuenta existente</h2>
-            <p>{pending.customerName}</p>
-          </div>
-        </header>
-        <div className="modal-content receivable-confirm-content">
-          <p>Esta persona ya existe. ¿Deseas abonar a su cuenta?</p>
-          <div className="receivable-confirm-summary">
-            <span>Saldo actual</span>
-            <strong>{formatCurrency(pending.currentAmount)}</strong>
-            <span>Saldo después de agregar</span>
-            <strong>{formatCurrency(pending.currentAmount + pending.amount)}</strong>
-          </div>
-          <div className="modal-actions">
-            <button className="button action-button action-button-deselect" type="button" onClick={onCancel} autoFocus>
-              No, cancelar
-            </button>
-            <button className="button action-button action-button-warning" type="button" onClick={onConfirm}>
-              Sí, agregar saldo
-            </button>
-          </div>
-        </div>
-      </section>
-    </div>
+function syncSalesWithReceivables(sales, receivables) {
+  const accountBySaleId = new Map(
+    receivables.filter((account) => account.saleId).map((account) => [account.saleId, account]),
   );
+  return sales.map((sale) => {
+    if (sale.paid !== 'credito' || sale.status === 'Anulada') return sale;
+    const account = accountBySaleId.get(sale.id);
+    return {
+      ...sale,
+      status: account?.status === 'Pagada'
+        ? 'Completado'
+        : account?.status === 'Parcial'
+          ? 'Parcial'
+          : 'Pendiente',
+    };
+  });
 }
 
 export default function App() {
-  const [session, setSession] = useState(readSession);
+  const [session, setSession] = useState(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [authError, setAuthError] = useState('');
   const [businessSettings, setBusinessSettings] = useState(() => {
     const savedSettings = readBusinessSettings();
     setActiveCurrencySymbol(savedSettings.currencySymbol);
@@ -74,14 +95,26 @@ export default function App() {
   const [section, setSection] = useState('inicio');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [modalAction, setModalAction] = useState(null);
-  const [pendingReceivable, setPendingReceivable] = useState(null);
-  const [kpis, setKpis] = useState(emptyKpis);
+  const [paymentAccount, setPaymentAccount] = useState(null);
   const [activities, setActivities] = useState([]);
+  const [receivablePayments, setReceivablePayments] = useState([]);
+  const [commercialLoading, setCommercialLoading] = useState(false);
+  const [commercialError, setCommercialError] = useState('');
   const [recentMovementId, setRecentMovementId] = useState(null);
   const [recentSaleId, setRecentSaleId] = useState(null);
   const [recentReceivableId, setRecentReceivableId] = useState(null);
   const [inventoryProducts, setInventoryProducts] = useState([]);
+  const [inventoryBusinessId, setInventoryBusinessId] = useState(null);
+  const [inventoryLoading, setInventoryLoading] = useState(false);
+  const [inventoryError, setInventoryError] = useState('');
+  const [movementRecords, setMovementRecords] = useState([]);
+  const [movementLoading, setMovementLoading] = useState(false);
+  const [movementError, setMovementError] = useState('');
   const [toasts, setToasts] = useState([]);
+  const kpis = useMemo(
+    () => calculateCommercialKpis(activities, receivablePayments),
+    [activities, receivablePayments],
+  );
   const currentKpis = {
     ...kpis,
     lowStockCount: inventoryProducts.filter((product) => product.stock < 10).length,
@@ -91,29 +124,221 @@ export default function App() {
     document.title = `${businessSettings.businessName} — Gestión comercial`;
   }, [businessSettings.businessName]);
 
+  useEffect(() => {
+    if (!isSupabaseConfigured) {
+      setAuthError('Configura VITE_PROJECT_URL y VITE_PROJECT_ANON_KEY para conectar Supabase.');
+      setAuthReady(true);
+      return undefined;
+    }
+
+    let active = true;
+    const supabase = getSupabaseClient();
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      Promise.resolve().then(() => {
+        if (!active) return;
+        setSession(nextSession);
+        setAuthReady(true);
+      });
+    });
+
+    supabase.auth.getSession()
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) {
+          setAuthError('No se pudo restaurar la sesión de Supabase.');
+          console.error('No se pudo restaurar la sesión de Supabase:', error);
+        } else {
+          setSession(data.session);
+          setAuthError('');
+        }
+        setAuthReady(true);
+      })
+      .catch((error) => {
+        if (!active) return;
+        console.error('No se pudo restaurar la sesión de Supabase:', error);
+        setAuthError('No se pudo restaurar la sesión de Supabase.');
+        setAuthReady(true);
+      });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    setActivities([]);
+    setReceivablePayments([]);
+    setRecentMovementId(null);
+    setRecentSaleId(null);
+    setRecentReceivableId(null);
+    setModalAction(null);
+    setPaymentAccount(null);
+    setMovementRecords([]);
+    setCommercialError('');
+  }, [session?.user?.id]);
+
+  useEffect(() => {
+    const userId = session?.user?.id;
+    if (!userId) {
+      setInventoryBusinessId(null);
+      setInventoryProducts([]);
+      setInventoryError('');
+      setInventoryLoading(false);
+      return undefined;
+    }
+
+    let active = true;
+    setInventoryLoading(true);
+    setInventoryError('');
+
+    async function loadInventory() {
+      try {
+        const businessId = await getCurrentBusinessId(userId);
+        const products = await listProducts(businessId);
+        if (!active) return;
+        setInventoryBusinessId(businessId);
+        setInventoryProducts(products);
+      } catch (error) {
+        if (!active) return;
+        console.error('No se pudo cargar el inventario:', error);
+        setInventoryBusinessId(null);
+        setInventoryProducts([]);
+        setInventoryError(error.message || 'No se pudo cargar el inventario.');
+      } finally {
+        if (active) setInventoryLoading(false);
+      }
+    }
+
+    loadInventory();
+    return () => {
+      active = false;
+    };
+  }, [session?.user?.id]);
+
+  useEffect(() => {
+    const userId = session?.user?.id;
+    if (!userId) {
+      setActivities([]);
+      setReceivablePayments([]);
+      setCommercialError('');
+      setCommercialLoading(false);
+      return undefined;
+    }
+
+    let active = true;
+    setCommercialLoading(true);
+    setCommercialError('');
+
+    async function loadCommercialRecords() {
+      try {
+        const businessId = await getCurrentBusinessId(userId);
+        const [sales, receivables, payments] = await Promise.all([
+          listSales(businessId),
+          listReceivables(businessId),
+          listReceivablePayments(businessId),
+        ]);
+        if (!active) return;
+        const syncedSales = syncSalesWithReceivables(sales, receivables);
+        const records = [...syncedSales, ...receivables].sort(
+          (left, right) => new Date(right.createdAt) - new Date(left.createdAt),
+        );
+        setActivities(records);
+        setReceivablePayments(payments);
+      } catch (error) {
+        if (!active) return;
+        console.error('No se pudieron cargar las ventas y cuentas por cobrar:', error);
+        setActivities([]);
+        setReceivablePayments([]);
+        setCommercialError(error.message || 'No se pudieron cargar las ventas y cuentas por cobrar.');
+      } finally {
+        if (active) setCommercialLoading(false);
+      }
+    }
+
+    loadCommercialRecords();
+    return () => {
+      active = false;
+    };
+  }, [session?.user?.id]);
+
+  useEffect(() => {
+    const userId = session?.user?.id;
+    if (!userId) {
+      setMovementRecords([]);
+      setMovementError('');
+      setMovementLoading(false);
+      return undefined;
+    }
+
+    let active = true;
+    setMovementLoading(true);
+    setMovementError('');
+
+    async function loadMovements() {
+      try {
+        const businessId = await getCurrentBusinessId(userId);
+        const records = await listInventoryAdjustments(businessId);
+        if (active) setMovementRecords(records);
+      } catch (error) {
+        if (!active) return;
+        console.error('No se pudieron cargar los movimientos:', error);
+        setMovementRecords([]);
+        setMovementError(error.message || 'No se pudieron cargar los movimientos.');
+      } finally {
+        if (active) setMovementLoading(false);
+      }
+    }
+
+    loadMovements();
+    return () => {
+      active = false;
+    };
+  }, [session?.user?.id]);
+
   const dismissToast = useCallback((id) => {
     setToasts((current) => current.filter((toast) => toast.id !== id));
   }, []);
   const closeModal = useCallback(() => {
     setModalAction(null);
-    setPendingReceivable(null);
+    setPaymentAccount(null);
   }, []);
   const closeSidebar = useCallback(() => setSidebarOpen(false), []);
 
-  const notify = useCallback((message, type = 'success') => {
+  const notify = useCallback((message, type = 'success', options = {}) => {
     const id = `${Date.now()}-${Math.random()}`;
-    setToasts((current) => [...current, { id, message, type }]);
+    setToasts((current) => [...current, { id, message, type, ...options }]);
   }, []);
 
-  function handleLogin(email, remember30Days) {
-    setSession(saveSession(email, remember30Days));
+  async function handleLogin(email, password, remember30Days) {
+    if (!String(email || '').trim() || !String(password || '').trim()) {
+      const message = 'Ingresa el correo y la clave para continuar.';
+      setAuthError(message);
+      throw new Error(message);
+    }
+    setAuthError('');
+    setAuthSessionPersistence(remember30Days);
+    const { data, error } = await getSupabaseClient().auth.signInWithPassword({ email, password });
+    if (error) {
+      setAuthError('No se pudo iniciar sesión. Revisa el correo y la clave de Supabase Auth.');
+      throw new Error('No se pudo iniciar sesión. Revisa el correo y la clave de Supabase Auth.');
+    }
+
+    setSession(data.session);
     setSection('inicio');
-    notify(remember30Days ? 'Bienvenido. Sesión recordada por 30 días.' : 'Bienvenido al panel principal.');
+    notify(remember30Days ? 'Sesión iniciada. Se recordará por 30 días.' : 'Sesión iniciada en esta pestaña.');
   }
 
-  function handleLogout() {
-    clearSession();
-    setSession(null);
+  async function handleLogout() {
+    try {
+      const { error } = await getSupabaseClient().auth.signOut();
+      if (error) throw error;
+    } catch (error) {
+      console.error('No se pudo cerrar la sesión de Supabase:', error);
+      notify('No se pudo cerrar la sesión. Inténtalo nuevamente.', 'error');
+      return;
+    }
+
     setSection('inicio');
     setRecentMovementId(null);
     setRecentSaleId(null);
@@ -149,219 +374,235 @@ export default function App() {
     if (section === 'cuentas' && nextSection !== 'cuentas') setRecentReceivableId(null);
   }
 
-  function handleCreateProduct(values) {
-    const existingIds = new Set(inventoryProducts.map((product) => product.id));
-    let id;
-    for (let attempt = 0; attempt < 100; attempt += 1) {
-      id = String(100000 + Math.floor(Math.random() * 900000));
-      if (!existingIds.has(id)) break;
-      id = undefined;
+  async function handleCreateProduct(values) {
+    if (!inventoryBusinessId || !session?.user?.id) {
+      throw new Error('La sesión no está asociada a un negocio para guardar productos.');
     }
-
-    if (!id) {
-      notify('No se pudo generar un ID único para el producto.', 'error');
-      return;
-    }
-
-    const newProduct = { ...values, id };
+    const newProduct = await createProduct(inventoryBusinessId, session.user.id, values);
     setInventoryProducts((current) => [newProduct, ...current]);
     notify('Producto creado correctamente.');
     return newProduct;
   }
 
-  function handleUpdateProduct(id, values) {
+  async function handleUpdateProduct(id, values) {
+    if (!inventoryBusinessId) {
+      throw new Error('La sesión no está asociada a un negocio para actualizar productos.');
+    }
+    const updatedProduct = await updateProduct(inventoryBusinessId, id, values);
     setInventoryProducts((current) => current.map((product) => (
-      product.id === id ? { ...product, ...values } : product
+      product.id === id ? updatedProduct : product
     )));
     notify('Producto actualizado correctamente.');
+    return updatedProduct;
   }
 
-  function handleDeleteProducts(ids) {
-    const deletedCount = ids.length;
+  async function handleDeleteProducts(ids) {
+    if (!inventoryBusinessId) {
+      throw new Error('La sesión no está asociada a un negocio para eliminar productos.');
+    }
+    const deletedCount = await deleteProducts(inventoryBusinessId, ids);
     setInventoryProducts((current) => current.filter((product) => !ids.includes(product.id)));
     notify(`${deletedCount} ${deletedCount === 1 ? 'producto eliminado' : 'productos eliminados'}.`, 'info');
+    return deletedCount;
+  }
+
+  async function handleCreateMovement(values) {
+    const userId = session?.user?.id;
+    if (!userId) throw new Error('Inicia sesión para registrar un movimiento.');
+    const businessId = inventoryBusinessId || await getCurrentBusinessId(userId);
+    const movement = await createInventoryAdjustment(businessId, values);
+
+    setMovementRecords((current) => [movement, ...current]);
+    setInventoryProducts((current) => current.map((product) => (
+      product.id === movement.productId
+        ? { ...product, stock: movement.stockAfter }
+        : product
+    )));
+    setRecentMovementId(movement.id);
+    setModalAction(null);
+    notify(`${values.direction === 'entry' ? 'Entrada' : 'Salida'} de inventario registrada.`);
+    return movement;
+  }
+
+  async function handleCreateSale(values) {
+    const userId = session?.user?.id;
+    if (!userId) throw new Error('Inicia sesión para registrar una venta.');
+    const businessId = inventoryBusinessId || await getCurrentBusinessId(userId);
+    const result = await createSale(businessId, userId, values);
+    const stockByProductId = new Map(
+      result.productStocks.map((item) => [item.id, Number(item.stock)]),
+    );
+
+    const sale = syncSalesWithReceivables(
+      [result.sale],
+      result.receivable ? [result.receivable] : [],
+    )[0];
+    setActivities((current) => [
+      sale,
+      ...(result.receivable ? [result.receivable] : []),
+      ...current,
+    ]);
+    setInventoryProducts((current) => current.map((product) => (
+      stockByProductId.has(product.id)
+        ? { ...product, stock: stockByProductId.get(product.id) }
+        : product
+    )));
+    setMovementRecords((current) => [...result.movements, ...current]);
+    setRecentSaleId(result.sale.id);
+    setRecentReceivableId(result.receivable?.id || null);
+    setRecentMovementId(result.movements[0]?.id || null);
+    setModalAction(null);
+    setPaymentAccount(null);
+    const undoExpiresAt = new Date(result.sale.createdAt).getTime() + 30_000;
+    const undoDuration = Math.max(0, undoExpiresAt - Date.now());
+    const undoAction = Number.isFinite(undoExpiresAt) && undoDuration > 0
+      ? {
+          duration: undoDuration,
+          action: {
+            label: 'Deshacer venta',
+            onClick: async () => {
+              try {
+                const undoResult = await undoSaleCreation(businessId, userId, result.sale);
+                const restoredStock = new Map(
+                  undoResult.productStocks.map((item) => [item.id, Number(item.stock)]),
+                );
+                setActivities((current) => current.flatMap((item) => (
+                  item.id === undoResult.saleId
+                    ? [{ ...item, status: 'Anulada', sign: '-' }]
+                    : item.id === undoResult.receivableId
+                      ? []
+                      : [item]
+                )));
+                setInventoryProducts((current) => current.map((product) => (
+                  restoredStock.has(product.id)
+                    ? { ...product, stock: restoredStock.get(product.id) }
+                    : product
+                )));
+                setMovementRecords((current) => [...undoResult.movements, ...current]);
+                setRecentSaleId(null);
+                setRecentReceivableId(null);
+                setRecentMovementId(undoResult.movements[0]?.id || null);
+                notify('Venta anulada y stock restituido.', 'info');
+              } catch (error) {
+                console.error('No se pudo deshacer la venta:', error);
+                notify(error.message || 'No se pudo deshacer la venta.', 'error');
+              }
+            },
+          },
+        }
+      : {};
+    notify(
+      `Venta por ${formatCurrency(result.sale.amount)} registrada${result.receivable ? ' y agregada a Cuentas por cobrar' : ''}.`,
+      'success',
+      undoAction,
+    );
+    return result;
+  }
+
+  async function handleCreateReceivable(values) {
+    const userId = session?.user?.id;
+    if (!userId) throw new Error('Inicia sesión para agregar una cuenta por cobrar.');
+    const businessId = inventoryBusinessId || await getCurrentBusinessId(userId);
+    const account = await createReceivable(businessId, userId, values);
+    setActivities((current) => [account, ...current]);
+    setRecentReceivableId(account.id);
+    setModalAction(null);
+    const undoExpiresAt = new Date(account.createdAt).getTime() + 15_000;
+    const undoDuration = Math.max(0, undoExpiresAt - Date.now());
+    const undoAction = Number.isFinite(undoExpiresAt) && undoDuration > 0
+      ? {
+          duration: undoDuration,
+          action: {
+            label: 'Deshacer',
+            onClick: async () => {
+              try {
+                await undoReceivableCreation(businessId, userId, account);
+                setActivities((current) => current.filter((item) => item.id !== account.id));
+                setRecentReceivableId((current) => current === account.id ? null : current);
+                notify('Creación de cuenta deshecha.', 'info');
+              } catch (error) {
+                console.error('No se pudo deshacer la creación de la cuenta:', error);
+                notify(error.message || 'No se pudo deshacer la cuenta por cobrar.', 'error');
+              }
+            },
+          },
+        }
+      : {};
+    notify(`Cuenta por cobrar de ${formatCurrency(account.amount)} agregada.`, 'success', undoAction);
+    return account;
+  }
+
+  async function handleRegisterReceivablePayment(values) {
+    const userId = session?.user?.id;
+    if (!userId) throw new Error('Inicia sesión para registrar un abono.');
+    if (!paymentAccount) throw new Error('Selecciona una cuenta por cobrar.');
+    const businessId = inventoryBusinessId || await getCurrentBusinessId(userId);
+    let result;
+    try {
+      result = await createReceivablePayment(businessId, userId, paymentAccount, values);
+    } catch (error) {
+      try {
+        const [receivables, payments] = await Promise.all([
+          listReceivables(businessId),
+          listReceivablePayments(businessId),
+        ]);
+        const updatedAccount = receivables.find((account) => account.id === paymentAccount.id);
+        if (updatedAccount) {
+          setPaymentAccount(updatedAccount);
+          setActivities((current) => current.map((item) => (
+            item.id === updatedAccount.id
+              ? updatedAccount
+              : item.id === updatedAccount.saleId
+                ? {
+                    ...item,
+                    status: updatedAccount.status === 'Pagada'
+                      ? 'Completado'
+                      : updatedAccount.status === 'Parcial'
+                        ? 'Parcial'
+                        : 'Pendiente',
+                  }
+                : item
+          )));
+        }
+        setReceivablePayments(payments);
+      } catch (refreshError) {
+        console.error('No se pudo actualizar el saldo tras fallar el abono:', refreshError);
+        throw new Error(
+          `${error.message || 'No se pudo registrar el abono.'} No se pudo actualizar el saldo; recarga la página antes de reintentar.`,
+        );
+      }
+      throw error;
+    }
+    setActivities((current) => current.map((item) => (
+      item.id === result.receivable.id
+        ? result.receivable
+        : item.id === result.receivable.saleId
+          ? {
+              ...item,
+              status: result.receivable.status === 'Pagada'
+                ? 'Completado'
+                : result.receivable.status === 'Parcial'
+                  ? 'Parcial'
+                  : 'Pendiente',
+            }
+          : item
+    )));
+    setReceivablePayments((current) => [result.payment, ...current]);
+    setRecentReceivableId(result.receivable.id);
+    setModalAction(null);
+    setPaymentAccount(null);
+    notify(result.receivable.amount > 0
+      ? `Abono de ${formatCurrency(result.payment.amount)} registrado.`
+      : 'Cuenta saldada correctamente.');
+    return result;
   }
 
   function handleModalSubmit(action, values) {
-    let description = String(values.description || '').trim();
-    let amount = Number(values.amount);
-    const whatsapp = String(values.whatsapp || '').trim();
-    let soldItems = [];
-    let saleCustomer = '';
-    let existingReceivable = null;
-
-    if (action === 'venta') {
-      const customer = String(values.customer || '').trim();
-      if (!customer || !Array.isArray(values.items) || !values.items.length) {
-        notify('Agrega al menos un producto y el nombre del cliente.', 'error');
-        return;
-      }
-
-      saleCustomer = customer;
-      for (const item of values.items) {
-        const product = inventoryProducts.find((candidate) => candidate.id === item.productId);
-        if (!product || !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > product.stock) {
-          notify('Revisa los productos y cantidades: no hay stock suficiente para completar la venta.', 'error');
-          return;
-        }
-        soldItems.push({ ...product, quantity: item.quantity });
-      }
-
-      amount = Math.round(soldItems.reduce((sum, item) => sum + item.price * item.quantity, 0) * 100) / 100;
-      description = `${soldItems.map((item) => `${item.quantity} × ${item.name}`).join(', ')} — ${customer}`;
-    }
-
-    if (!description || !Number.isFinite(amount) || amount <= 0) {
-      notify('Completa los datos de la operación con un monto válido.', 'error');
-      return;
-    }
-
-    if (action === 'cuenta') {
-      if (whatsapp && !VENEZUELA_WHATSAPP_PATTERN.test(whatsapp)) {
-        notify('Escribe el WhatsApp con el formato +584xxxxxxxxx.', 'error');
-        return;
-      }
-
-      const customerName = getCustomerName(description);
-      const normalizedName = normalizeCustomerName(customerName);
-      if (!normalizedName) {
-        notify('Escribe el nombre del cliente para registrar la cuenta.', 'error');
-        return;
-      }
-
-      const matchingReceivable = activities.find((item) => (
-        item.type === 'Cuenta por cobrar'
-        && normalizeCustomerName(item.customer || getCustomerName(item.description)) === normalizedName
-      ));
-
-      if (values.existingAccountId) {
-        existingReceivable = activities.find((item) => (
-          item.id === values.existingAccountId
-          && item.type === 'Cuenta por cobrar'
-          && normalizeCustomerName(item.customer || getCustomerName(item.description)) === normalizedName
-        ));
-        if (!existingReceivable) {
-          notify('No se pudo encontrar la cuenta existente para actualizar.', 'error');
-          return;
-        }
-      } else if (matchingReceivable) {
-        setPendingReceivable({
-          description,
-          amount,
-          existingAccountId: matchingReceivable.id,
-          customerName,
-          currentAmount: matchingReceivable.amount,
-          whatsapp,
-        });
-        return;
-      }
-    }
-
-    const isCashSale = action === 'venta' && values.paid === 'contado';
-    const isIncome = action === 'movimiento' && values.kind === 'ingreso';
-    const activity = action === 'venta'
-      ? {
-          type: 'Venta',
-          description,
-          status: isCashSale ? 'Completado' : 'Pendiente',
-          sign: '+',
-          amount,
-        }
-      : action === 'cuenta'
-        ? { type: 'Cuenta por cobrar', description, status: 'Pendiente', sign: '', amount }
-        : {
-            type: 'Movimiento',
-            description,
-            status: isIncome ? 'Verificado' : 'Egreso',
-            sign: isIncome ? '+' : '-',
-            amount,
-          };
-
-    setKpis((current) => {
-      const updated = { ...current };
-      if (action === 'venta') {
-        updated.salesCount += 1;
-        updated.salesAmount += amount;
-        if (isCashSale) updated.collectedAmount += amount;
-        else {
-          updated.receivableAmount += amount;
-          updated.receivableCount += 1;
-        }
-      } else if (action === 'cuenta') {
-        updated.receivableAmount += amount;
-        if (!existingReceivable) updated.receivableCount += 1;
-      } else {
-        if (isIncome) {
-          updated.collectedAmount += amount;
-          updated.receivableAmount = Math.max(0, updated.receivableAmount - amount);
-        }
-      }
-      return updated;
-    });
-
-    let activityId;
-    if (existingReceivable) {
-      activityId = existingReceivable.id;
-      const updatedReceivable = {
-        ...existingReceivable,
-        description: mergeReceivableDescription(existingReceivable.description, description),
-        amount: Math.round((existingReceivable.amount + amount) * 100) / 100,
-        status: 'Pendiente',
-        date: 'Justo ahora',
-        ...(whatsapp && { whatsapp }),
-      };
-      setActivities((current) => [
-        updatedReceivable,
-        ...current.filter((item) => item.id !== existingReceivable.id),
-      ]);
-    } else {
-      const newActivity = {
-        ...activity,
-        ...(action === 'venta' && {
-          customer: saleCustomer,
-          paid: values.paid,
-          items: soldItems.map((item) => ({
-            productId: item.id,
-            name: item.name,
-            quantity: item.quantity,
-            unitPrice: item.price,
-            lineTotal: item.price * item.quantity,
-          })),
-        }),
-        ...(action === 'cuenta' && whatsapp && { whatsapp }),
-        id: createActivityId(activity.type, activities),
-        date: 'Justo ahora',
-        createdAt: new Date().toISOString(),
-      };
-      activityId = newActivity.id;
-      setActivities((current) => [newActivity, ...current]);
-    }
-    if (action === 'venta') {
-      const soldQuantities = new Map(soldItems.map((item) => [item.id, item.quantity]));
-      setInventoryProducts((current) => current.map((product) => {
-        const quantity = soldQuantities.get(product.id) || 0;
-        return quantity ? { ...product, stock: product.stock - quantity } : product;
-      }));
-    }
-    setRecentMovementId(action === 'movimiento' ? activityId : null);
-    setRecentSaleId(action === 'venta' ? activityId : null);
-    setRecentReceivableId(action === 'cuenta' ? activityId : null);
-    setModalAction(null);
-    setPendingReceivable(null);
-    notify(action === 'venta'
-      ? `Venta por ${formatCurrency(amount)} registrada.`
-      : action === 'cuenta'
-        ? existingReceivable
-          ? `Se agregaron ${formatCurrency(amount)} al saldo de ${getCustomerName(existingReceivable.description)}.`
-          : `Cuenta por cobrar de ${formatCurrency(amount)} agregada.`
-        : 'Movimiento registrado en la actividad semanal.');
-  }
-
-  function confirmReceivableAddition() {
-    if (!pendingReceivable) return;
-    const confirmedReceivable = pendingReceivable;
-    setPendingReceivable(null);
-    handleModalSubmit('cuenta', confirmedReceivable);
+    if (action === 'movimiento') return handleCreateMovement(values);
+    if (action === 'venta') return handleCreateSale(values);
+    if (action === 'cuenta') return handleCreateReceivable(values);
+    if (action === 'abono') return handleRegisterReceivablePayment(values);
+    throw new Error('La operación solicitada no está disponible.');
   }
 
   async function exportReport() {
@@ -370,8 +611,8 @@ export default function App() {
         kpis: currentKpis,
         activities,
         inventoryProducts,
-        email: session?.email,
-        remember30Days: session?.remember30Days,
+        email: session?.user?.email,
+        remember30Days: true,
         businessName: businessSettings.businessName,
         businessDescription: businessSettings.businessDescription,
         currencySymbol: businessSettings.currencySymbol,
@@ -399,10 +640,13 @@ export default function App() {
 
   return (
     <>
-      {!session ? (
+      {!authReady ? (
+        <main className="login-page"><p className="muted">Conectando con Supabase…</p></main>
+      ) : !session ? (
         <LoginPage
           onLogin={handleLogin}
           notify={notify}
+          initialError={authError}
           businessName={businessSettings.businessName}
           businessDescription={businessSettings.businessDescription}
           logoData={businessSettings.logoData}
@@ -424,15 +668,15 @@ export default function App() {
                 <DateTime />
               </div>
               <div className="topbar-right">
-                <span className="user-chip"><i className="online-dot" />{session.email}</span>
+                <span className="user-chip"><i className="online-dot" />{session.user.email}</span>
                 <button className="button button-logout" type="button" onClick={handleLogout}>Cerrar Sesión</button>
               </div>
             </header>
             <main className="main-content">
               <Dashboard
                 section={section}
-                email={session.email}
-                fullName={session.fullName || ''}
+                email={session.user.email}
+                fullName={session.user.user_metadata?.full_name || ''}
                 businessSettings={businessSettings}
                 onSaveBusinessSettings={handleSaveBusinessSettings}
                 kpis={currentKpis}
@@ -441,7 +685,19 @@ export default function App() {
                 recentSaleId={recentSaleId}
                 recentReceivableId={recentReceivableId}
                 inventoryProducts={inventoryProducts}
+                inventoryLoading={inventoryLoading}
+                inventoryError={inventoryError}
+                movementRecords={movementRecords}
+                movementLoading={movementLoading}
+                movementError={movementError}
+                commercialLoading={commercialLoading}
+                commercialError={commercialError}
+                receivablePayments={receivablePayments}
                 onQuickAction={setModalAction}
+                onRegisterPayment={(account) => {
+                  setPaymentAccount(account);
+                  setModalAction('abono');
+                }}
                 notify={notify}
                 onExport={exportReport}
                 onCreateProduct={handleCreateProduct}
@@ -456,15 +712,11 @@ export default function App() {
         action={modalAction}
         kpis={currentKpis}
         products={inventoryProducts}
+        receivableAccount={paymentAccount}
         onClose={closeModal}
         onSubmit={handleModalSubmit}
         onExport={exportReport}
         notify={notify}
-      />
-      <ReceivableConfirmationModal
-        pending={pendingReceivable}
-        onCancel={() => setPendingReceivable(null)}
-        onConfirm={confirmReceivableAddition}
       />
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </>

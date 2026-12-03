@@ -1,15 +1,38 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 
 function Toast({ toast, onDismiss }) {
+  const [actionRunning, setActionRunning] = useState(false);
+
   useEffect(() => {
-    const timeout = window.setTimeout(() => onDismiss(toast.id), 3200);
+    const timeout = window.setTimeout(() => onDismiss(toast.id), toast.duration ?? 3200);
     return () => window.clearTimeout(timeout);
-  }, [toast.id, onDismiss]);
+  }, [toast.id, toast.duration, onDismiss]);
+
+  async function handleAction() {
+    if (!toast.action || actionRunning) return;
+    setActionRunning(true);
+    try {
+      await toast.action.onClick();
+    } finally {
+      onDismiss(toast.id);
+      setActionRunning(false);
+    }
+  }
 
   return (
-    <div className={`toast toast-${toast.type}`} role="status">
+    <div className={`toast toast-${toast.type}${toast.action ? ' toast-with-action' : ''}`} role="status">
       <span className="toast-dot" />
-      {toast.message}
+      <span className="toast-message">{toast.message}</span>
+      {toast.action && (
+        <button
+          className="toast-action"
+          type="button"
+          onClick={handleAction}
+          disabled={actionRunning}
+        >
+          {actionRunning ? 'Deshaciendo…' : toast.action.label}
+        </button>
+      )}
       <button className="toast-close" type="button" aria-label="Cerrar notificación" onClick={() => onDismiss(toast.id)}>
         ×
       </button>

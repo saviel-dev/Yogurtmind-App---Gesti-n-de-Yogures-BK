@@ -7,17 +7,22 @@ const SALE_SEARCH_PAGE_SIZE = 4;
 const actionCopy = {
   venta: ['Registrar venta', 'Registra los yogures vendidos, el cliente y la forma de pago.'],
   cuenta: ['Agregar cuenta por cobrar', 'Registra el saldo pendiente de un pedido de yogures.'],
-  movimiento: ['Registrar movimiento', 'Registra ventas de yogures, cobros o gastos de insumos.'],
+  abono: ['Registrar abono', 'Registra un pago y actualiza el saldo de la cuenta seleccionada.'],
+  movimiento: ['Registrar movimiento', 'Registra entradas y salidas de existencias del inventario.'],
   reportes: ['Reportes del mes', 'Balance consolidado del período actual.'],
 };
 
 function SaleTicket({ products, onClose, onSubmit, notify }) {
   const [search, setSearch] = useState('');
   const [customer, setCustomer] = useState('');
+  const [whatsapp, setWhatsapp] = useState('');
   const [paid, setPaid] = useState('contado');
   const [saleItems, setSaleItems] = useState([]);
   const [productPage, setProductPage] = useState(1);
   const [priceChange, setPriceChange] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+  const submittingRef = useRef(false);
   const selectedQuantities = new Map(saleItems.map((item) => [item.productId, item.quantity]));
   const cartItems = saleItems
     .map((item) => {
@@ -26,6 +31,9 @@ function SaleTicket({ products, onClose, onSubmit, notify }) {
     })
     .filter(Boolean);
   const total = cartItems.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
+  const validWhatsapp = paid !== 'credito'
+    || !whatsapp.trim()
+    || VENEZUELA_WHATSAPP_PATTERN.test(whatsapp.trim());
   const previousTotal = useRef(total);
   const priceChangeSequence = useRef(0);
   const searchTerm = search.trim().toLocaleLowerCase();
@@ -71,32 +79,49 @@ function SaleTicket({ products, onClose, onSubmit, notify }) {
     }));
   }
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
+    if (submittingRef.current) return;
     if (!customer.trim() || !cartItems.length || !Number.isFinite(total) || total <= 0) {
       notify('Agrega al menos un producto y el nombre del cliente.', 'error');
       return;
     }
-    onSubmit('venta', {
-      customer: customer.trim(),
-      items: saleItems,
-      paid,
-      amount: total,
-    });
+    if (!validWhatsapp) {
+      notify('Escribe el WhatsApp con el formato +584xxxxxxxxx.', 'error');
+      return;
+    }
+    submittingRef.current = true;
+    setSubmitting(true);
+    setSubmitError('');
+    try {
+      await onSubmit('venta', {
+        customer: customer.trim(),
+        whatsapp: whatsapp.trim(),
+        items: saleItems,
+        paid,
+        amount: total,
+      });
+    } catch (error) {
+      setSubmitError(error.message || 'No se pudo registrar la venta.');
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
   }
 
   return (
-    <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !submitting) onClose(); }}>
       <section className="modal panel sale-ticket-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
         <header className="modal-heading">
           <div>
             <h2 id="modal-title">{title}</h2>
             <p>{subtitle}</p>
           </div>
-          <button className="icon-button" type="button" aria-label="Cerrar modal" onClick={onClose}><X size={16} aria-hidden="true" /></button>
+          <button className="icon-button" type="button" aria-label="Cerrar modal" onClick={onClose} disabled={submitting}><X size={16} aria-hidden="true" /></button>
         </header>
 
         <form className="sale-ticket-form" onSubmit={handleSubmit}>
+          {submitError && <p className="form-error" role="alert">{submitError}</p>}
           <div className="sale-ticket">
             <div className="sale-ticket-brand">
               <strong>YOGURTMIND</strong>
@@ -222,7 +247,7 @@ function SaleTicket({ products, onClose, onSubmit, notify }) {
                   placeholder="Nombre del cliente"
                   value={customer}
                   onChange={(event) => setCustomer(event.target.value)}
-                  maxLength={100}
+                  maxLength={120}
                 />
               </label>
               <label className="field">
@@ -233,6 +258,19 @@ function SaleTicket({ products, onClose, onSubmit, notify }) {
                 </select>
               </label>
             </div>
+            {paid === 'credito' && (
+              <label className="field">
+                <span>WhatsApp para seguimiento (opcional)</span>
+                <input
+                  type="tel"
+                  inputMode="tel"
+                  placeholder="+584xxxxxxxxx"
+                  value={whatsapp}
+                  maxLength={13}
+                  onChange={(event) => setWhatsapp(event.target.value)}
+                />
+              </label>
+            )}
 
             <div className="sale-ticket-total">
               <span>Total</span>
@@ -252,13 +290,13 @@ function SaleTicket({ products, onClose, onSubmit, notify }) {
           </div>
 
           <div className="modal-actions">
-            <button className="button action-button action-button-deselect" type="button" onClick={onClose}>
+            <button className="button action-button action-button-deselect" type="button" onClick={onClose} disabled={submitting}>
               <X size={15} aria-hidden="true" />
               Cancelar
             </button>
-            <button className="button action-button action-button-create" type="submit" disabled={!customer.trim() || !cartItems.length || total <= 0}>
-              <ShoppingCart size={15} aria-hidden="true" />
-              Registrar venta
+            <button className="button action-button action-button-create" type="submit" disabled={submitting || !customer.trim() || !cartItems.length || total <= 0 || !validWhatsapp}>
+              {submitting ? <Check size={15} aria-hidden="true" /> : <ShoppingCart size={15} aria-hidden="true" />}
+              {submitting ? 'Guardando…' : 'Registrar venta'}
             </button>
           </div>
         </form>
@@ -267,14 +305,29 @@ function SaleTicket({ products, onClose, onSubmit, notify }) {
   );
 }
 
-export default function ActionModal({ action, kpis, products, onClose, onSubmit, onExport, notify }) {
+export default function ActionModal({
+  action,
+  kpis,
+  products,
+  receivableAccount,
+  onClose,
+  onSubmit,
+  onExport,
+  notify,
+}) {
   const [formValid, setFormValid] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+  const submittingRef = useRef(false);
 
   useEffect(() => {
     setFormValid(false);
+    setSubmitting(false);
+    setSubmitError('');
+    submittingRef.current = false;
     if (!action) return undefined;
     function handleKeyDown(event) {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape' && !submittingRef.current) onClose();
     }
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
@@ -287,9 +340,40 @@ export default function ActionModal({ action, kpis, products, onClose, onSubmit,
   const [title, subtitle] = actionCopy[action];
 
   function handleFormChange(event) {
+    setSubmitError('');
     const form = event.currentTarget.form;
     if (!form) return;
     const values = new FormData(form);
+    if (action === 'movimiento') {
+      const productId = String(values.get('productId') || '');
+      const direction = String(values.get('direction') || '');
+      const rawQuantity = String(values.get('quantity') || '').trim();
+      const quantity = Number(rawQuantity);
+      const reason = String(values.get('reason') || '').trim();
+      const product = products.find((item) => item.id === productId);
+      const validQuantity = Boolean(rawQuantity) && Number.isInteger(quantity) && quantity > 0;
+      const enoughStock = direction !== 'exit' || Boolean(product && quantity <= product.stock);
+      setFormValid(Boolean(product) && validQuantity && enoughStock && Boolean(reason) && reason.length <= 300);
+      return;
+    }
+
+    if (action === 'abono') {
+      const rawAmount = String(values.get('amount') || '').trim();
+      const amount = Number(rawAmount);
+      const paymentMethod = String(values.get('paymentMethod') || '');
+      const notes = String(values.get('notes') || '').trim();
+      setFormValid(
+        Boolean(receivableAccount?.id)
+        && Boolean(rawAmount)
+        && Number.isFinite(amount)
+        && amount > 0
+        && amount <= receivableAccount.amount
+        && ['cash', 'transfer', 'mobile_payment', 'other'].includes(paymentMethod)
+        && notes.length <= 300,
+      );
+      return;
+    }
+
     const description = String(values.get('description') || '').trim();
     const rawAmount = String(values.get('amount') || '').trim();
     const amount = Number(rawAmount);
@@ -298,39 +382,91 @@ export default function ActionModal({ action, kpis, products, onClose, onSubmit,
     setFormValid(Boolean(description) && Boolean(rawAmount) && Number.isFinite(amount) && amount > 0 && validWhatsapp);
   }
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(event.currentTarget).entries());
-    const description = String(values.description || '').trim();
-    const rawAmount = String(values.amount || '').trim();
-    const amount = Number(rawAmount);
-    const whatsapp = String(values.whatsapp || '').trim();
-    if (!description || !rawAmount || !Number.isFinite(amount) || amount <= 0) {
-      notify('Completa la descripción y un monto válido para continuar.', 'error');
-      return;
+    let payload;
+
+    if (action === 'movimiento') {
+      const productId = String(values.productId || '');
+      const direction = String(values.direction || '');
+      const rawQuantity = String(values.quantity || '').trim();
+      const quantity = Number(rawQuantity);
+      const reason = String(values.reason || '').trim();
+      const product = products.find((item) => item.id === productId);
+
+      if (!product || !['entry', 'exit'].includes(direction)
+        || !rawQuantity || !Number.isInteger(quantity) || quantity <= 0
+        || !reason || reason.length > 300) {
+        notify('Selecciona el producto, tipo, cantidad y motivo válidos.', 'error');
+        return;
+      }
+      if (direction === 'exit' && quantity > product.stock) {
+        notify(`Stock insuficiente. Solo hay ${product.stock} unidades disponibles.`, 'error');
+        return;
+      }
+      payload = { productId, direction, quantity, reason };
+    } else if (action === 'abono') {
+      const rawAmount = String(values.amount || '').trim();
+      const amount = Number(rawAmount);
+      const paymentMethod = String(values.paymentMethod || '');
+      const notes = String(values.notes || '').trim();
+      if (!receivableAccount?.id || !rawAmount || !Number.isFinite(amount) || amount <= 0
+        || amount > receivableAccount.amount
+        || !['cash', 'transfer', 'mobile_payment', 'other'].includes(paymentMethod)
+        || notes.length > 300) {
+        notify('Completa un monto de abono válido y una forma de pago.', 'error');
+        return;
+      }
+      payload = {
+        amount,
+        paymentMethod,
+        notes,
+      };
+    } else {
+      const description = String(values.description || '').trim();
+      const rawAmount = String(values.amount || '').trim();
+      const amount = Number(rawAmount);
+      const whatsapp = String(values.whatsapp || '').trim();
+      if (!description || !rawAmount || !Number.isFinite(amount) || amount <= 0) {
+        notify('Completa la descripción y un monto válido para continuar.', 'error');
+        return;
+      }
+      if (action === 'cuenta' && whatsapp && !VENEZUELA_WHATSAPP_PATTERN.test(whatsapp)) {
+        notify('Escribe el WhatsApp con el formato +584xxxxxxxxx.', 'error');
+        return;
+      }
+      payload = {
+        description,
+        amount,
+        kind: values.kind,
+        paid: values.paid,
+        ...(action === 'cuenta' && { whatsapp }),
+      };
     }
-    if (action === 'cuenta' && whatsapp && !VENEZUELA_WHATSAPP_PATTERN.test(whatsapp)) {
-      notify('Escribe el WhatsApp con el formato +584xxxxxxxxx.', 'error');
-      return;
+
+    setSubmitting(true);
+    submittingRef.current = true;
+    setSubmitError('');
+    try {
+      await onSubmit(action, payload);
+    } catch (error) {
+      setSubmitError(error.message || 'No se pudo guardar la operación.');
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
     }
-    onSubmit(action, {
-      description,
-      amount,
-      kind: values.kind,
-      paid: values.paid,
-      ...(action === 'cuenta' && { whatsapp }),
-    });
   }
 
   return (
-    <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !submitting) onClose(); }}>
       <section className="modal panel" role="dialog" aria-modal="true" aria-labelledby="modal-title">
         <header className="modal-heading">
           <div>
             <h2 id="modal-title">{title}</h2>
             <p>{subtitle}</p>
           </div>
-          <button className="icon-button" type="button" aria-label="Cerrar modal" onClick={onClose}><X size={16} aria-hidden="true" /></button>
+          <button className="icon-button" type="button" aria-label="Cerrar modal" onClick={onClose} disabled={submitting}><X size={16} aria-hidden="true" /></button>
         </header>
 
         {action === 'reportes' ? (
@@ -354,26 +490,105 @@ export default function ActionModal({ action, kpis, products, onClose, onSubmit,
           </div>
         ) : (
           <form className="modal-content" onSubmit={handleSubmit}>
-            <label className="field">
-              <span>
-                {action === 'movimiento'
-                  ? 'Concepto del movimiento'
-                  : action === 'cuenta'
-                    ? 'Cliente y pedido'
-                    : 'Cliente o detalle'}
-              </span>
-              <input
-                name="description"
-                placeholder={action === 'movimiento'
-                  ? 'Describe el movimiento'
-                  : action === 'cuenta'
-                    ? 'Nombre del cliente y detalle de la cuenta'
-                    : 'Nombre del cliente o detalle de la venta'}
-                autoFocus
-                onChange={handleFormChange}
-              />
-            </label>
-            {action === 'cuenta' && (
+            {submitError && <p className="form-error" role="alert">{submitError}</p>}
+            {action === 'abono' ? (
+              <>
+                <div className="receivable-confirm-summary">
+                  <span>Cliente</span>
+                  <strong>{receivableAccount?.customer || 'Cuenta no disponible'}</strong>
+                  <span>Saldo pendiente</span>
+                  <strong>{formatCurrency(receivableAccount?.amount || 0)}</strong>
+                </div>
+                <label className="field">
+                  <span>Monto del abono (Bs)</span>
+                  <input
+                    name="amount"
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    max={receivableAccount?.amount || 0}
+                    placeholder="Monto"
+                    onWheel={(event) => event.currentTarget.blur()}
+                    onChange={handleFormChange}
+                  />
+                </label>
+                <label className="field">
+                  <span>Forma de pago</span>
+                  <select name="paymentMethod" defaultValue="" onChange={handleFormChange}>
+                    <option value="" disabled>Selecciona una forma de pago</option>
+                    <option value="cash">Efectivo</option>
+                    <option value="transfer">Transferencia</option>
+                    <option value="mobile_payment">Pago móvil</option>
+                    <option value="other">Otro</option>
+                  </select>
+                </label>
+                <label className="field">
+                  <span>Nota (opcional)</span>
+                  <input
+                    name="notes"
+                    maxLength={300}
+                    placeholder="Referencia del pago"
+                    onChange={handleFormChange}
+                  />
+                </label>
+              </>
+            ) : action === 'movimiento' ? (
+              <>
+                <label className="field">
+                  <span>Producto</span>
+                  <select name="productId" defaultValue="" onChange={handleFormChange}>
+                    <option value="" disabled>Selecciona un producto</option>
+                    {products.map((product) => (
+                      <option key={product.id} value={product.id}>
+                        {product.name} · {product.stock} disponibles
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  <span>Tipo de movimiento</span>
+                  <select name="direction" defaultValue="" onChange={handleFormChange}>
+                    <option value="" disabled>Selecciona entrada o salida</option>
+                    <option value="entry">Entrada de inventario</option>
+                    <option value="exit">Salida de inventario</option>
+                  </select>
+                </label>
+                <label className="field">
+                  <span>Cantidad (unidades)</span>
+                  <input
+                    name="quantity"
+                    type="number"
+                    min="1"
+                    step="1"
+                    placeholder="Cantidad de unidades"
+                    onWheel={(event) => event.currentTarget.blur()}
+                    onChange={handleFormChange}
+                  />
+                </label>
+                <label className="field">
+                  <span>Motivo</span>
+                  <input
+                    name="reason"
+                    placeholder="Motivo del ajuste"
+                    maxLength={300}
+                    onChange={handleFormChange}
+                  />
+                </label>
+              </>
+            ) : (
+              <>
+                <label className="field">
+                  <span>{action === 'cuenta' ? 'Cliente y pedido' : 'Cliente o detalle'}</span>
+                  <input
+                    name="description"
+                    placeholder={action === 'cuenta'
+                      ? 'Nombre del cliente y detalle de la cuenta'
+                      : 'Nombre del cliente o detalle de la venta'}
+                    autoFocus
+                    onChange={handleFormChange}
+                  />
+                </label>
+                {action === 'cuenta' && (
               <label className="field">
                 <span>WhatsApp (opcional)</span>
                 <input
@@ -389,39 +604,40 @@ export default function ActionModal({ action, kpis, products, onClose, onSubmit,
                 <span id="account-whatsapp-hint" className="muted">Formato: +584xxxxxxxxx</span>
               </label>
             )}
-            {action === 'movimiento' && (
-              <label className="field">
-                <span>Tipo</span>
-                <select name="kind" defaultValue="ingreso" onChange={handleFormChange}>
-                  <option value="ingreso">Venta / ingreso (+)</option>
-                  <option value="egreso">Compra de insumos / egreso (-)</option>
-                </select>
-              </label>
+                <label className="field">
+                  <span>Monto pendiente (Bs)</span>
+                  <input
+                    name="amount"
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    placeholder="Monto"
+                    onWheel={(event) => event.currentTarget.blur()}
+                    onChange={handleFormChange}
+                  />
+                </label>
+              </>
             )}
-            <label className="field">
-              <span>{action === 'cuenta' ? 'Monto pendiente (Bs)' : 'Monto (Bs)'}</span>
-              <input
-                name="amount"
-                type="number"
-                step="0.01"
-                min="0.01"
-                placeholder="Monto"
-                onWheel={(event) => event.currentTarget.blur()}
-                onChange={handleFormChange}
-              />
-            </label>
             <div className="modal-actions">
-              <button className="button action-button action-button-deselect" type="button" onClick={onClose}>
+              <button className="button action-button action-button-deselect" type="button" onClick={onClose} disabled={submitting}>
                 <X size={15} aria-hidden="true" />
                 Cancelar
               </button>
-              <button className={`button action-button ${action === 'movimiento' ? 'action-button-info' : action === 'cuenta' ? 'action-button-warning' : 'action-button-create'}`} type="submit" disabled={!formValid}>
+              <button className={`button action-button ${action === 'movimiento' ? 'action-button-info' : action === 'cuenta' || action === 'abono' ? 'action-button-warning' : 'action-button-create'}`} type="submit" disabled={!formValid || submitting}>
                 {action === 'movimiento'
                   ? <ArrowLeftRight size={15} aria-hidden="true" />
-                  : action === 'cuenta'
+                  : action === 'cuenta' || action === 'abono'
                     ? <Wallet size={15} aria-hidden="true" />
                   : <Check size={15} aria-hidden="true" />}
-                {action === 'cuenta' ? 'Guardar cuenta' : action === 'movimiento' ? 'Registrar movimiento' : 'Registrar'}
+                {submitting
+                  ? 'Guardando…'
+                  : action === 'cuenta'
+                    ? 'Guardar cuenta'
+                    : action === 'abono'
+                      ? 'Registrar abono'
+                      : action === 'movimiento'
+                        ? 'Registrar movimiento'
+                        : 'Registrar'}
               </button>
             </div>
           </form>

@@ -2,6 +2,13 @@ import { useEffect } from 'react';
 import { X } from 'lucide-react';
 import { formatCurrency, getCustomerName } from '../data.js';
 
+const paymentMethodLabels = {
+  cash: 'Efectivo',
+  transfer: 'Transferencia',
+  mobile_payment: 'Pago móvil',
+  other: 'Otro',
+};
+
 export default function ReceivableDetailsModal({ account, onClose }) {
   useEffect(() => {
     function handleKeyDown(event) {
@@ -48,6 +55,27 @@ export default function ReceivableDetailsModal({ account, onClose }) {
               </div>
             </div>
           </div>
+          <div className="sale-detail-meta">
+            <div><span>Monto original</span><strong>{formatCurrency(account.originalAmount ?? account.amount)}</strong></div>
+            <div><span>Abonado</span><strong>{formatCurrency(account.paidAmount || 0)}</strong></div>
+          </div>
+          {account.payments?.length > 0 && (
+            <div className="sale-detail-items">
+              <strong>Historial de abonos</strong>
+              {account.payments.map((payment) => (
+                <div className="sale-detail-item" key={payment.id}>
+                  <div>
+                    <strong>{paymentMethodLabels[payment.payment_method] || payment.payment_method}</strong>
+                    <small>
+                      {new Intl.DateTimeFormat('es-VE', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(payment.paid_at))}
+                      {payment.notes ? ` · ${payment.notes}` : ''}
+                    </small>
+                  </div>
+                  <strong>{formatCurrency(payment.amount)}</strong>
+                </div>
+              ))}
+            </div>
+          )}
           <div className="sale-detail-total">
             <span>Saldo pendiente</span>
             <strong>{formatCurrency(account.amount)}</strong>

@@ -1,7 +1,6 @@
 import { useState, useEffect } from 'react';
-import { DEMO_EMAIL, DEMO_PASSWORD } from '../data.js';
 
-export default function LoginPage({ onLogin, notify, businessName, businessDescription, logoData }) {
+export default function LoginPage({ onLogin, initialError, businessName, businessDescription, logoData }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [remember, setRemember] = useState(false);
@@ -14,33 +13,27 @@ export default function LoginPage({ onLogin, notify, businessName, businessDescr
     setMounted(true);
   }, []);
 
+  useEffect(() => {
+    if (initialError) setError(initialError);
+  }, [initialError]);
+
   async function handleSubmit(event) {
     event.preventDefault();
     setError('');
     const normalizedEmail = email.trim().toLowerCase();
-    if (!normalizedEmail || !password) {
+    if (!normalizedEmail || !password.trim()) {
       setError('Por favor ingresa tu correo y tu clave para continuar.');
       return;
     }
 
     setLoading(true);
-    await new Promise((resolve) => window.setTimeout(resolve, 420));
-    setLoading(false);
-
-    if (normalizedEmail !== DEMO_EMAIL || password !== DEMO_PASSWORD) {
-      setError(`Correo o clave incorrectos. Usa ${DEMO_EMAIL} y ${DEMO_PASSWORD}.`);
-      return;
+    try {
+      await onLogin(normalizedEmail, password, remember);
+    } catch (loginError) {
+      setError(loginError.message || 'No se pudo iniciar sesión. Inténtalo nuevamente.');
+    } finally {
+      setLoading(false);
     }
-
-    onLogin(normalizedEmail, remember);
-  }
-
-  function fillDemo() {
-    setEmail(DEMO_EMAIL);
-    setPassword(DEMO_PASSWORD);
-    setRemember(true);
-    setError('');
-    notify('Credenciales demo cargadas. Pulsa "Ingresar".', 'info');
   }
 
   return (
@@ -66,7 +59,6 @@ export default function LoginPage({ onLogin, notify, businessName, businessDescr
                 placeholder="correo@gmail.com"
                 value={email}
                 onChange={(event) => { setEmail(event.target.value); setError(''); }}
-                required
               />
             </label>
             <label className="field">
@@ -78,7 +70,6 @@ export default function LoginPage({ onLogin, notify, businessName, businessDescr
                   placeholder="••••••••"
                   value={password}
                   onChange={(event) => { setPassword(event.target.value); setError(''); }}
-                  required
                 />
                 <button
                   className="password-toggle"
@@ -96,7 +87,7 @@ export default function LoginPage({ onLogin, notify, businessName, businessDescr
               <input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} />
               <span>Recordar sesión por 30 días</span>
             </label>
-            <button className="button button-primary login-submit" type="submit" disabled={loading}>
+            <button className="button button-primary login-submit" type="submit" disabled={loading || !email.trim() || !password}>
               {loading ? 'Verificando…' : 'Ingresar'} <span aria-hidden="true">{loading ? '◌' : '→'}</span>
             </button>
           </form>
@@ -104,7 +95,6 @@ export default function LoginPage({ onLogin, notify, businessName, businessDescr
 
         <footer className="login-footer">
           <span><i className="online-dot" /> Sistema operativo · v2.4</span>
-          <button type="button" className="text-button" onClick={fillDemo}>Autocompletar acceso demo</button>
         </footer>
       </div>
     </main>

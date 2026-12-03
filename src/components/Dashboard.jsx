@@ -12,12 +12,12 @@ import KpiCard from './StateCard.jsx';
 const quickActions = [
   { id: 'venta', icon: '＋', title: 'Nueva venta', description: 'Registrar pedido de yogures', tone: 'success' },
   { id: 'cuenta', icon: '♙', title: 'Agregar cuenta', description: 'Nueva cuenta por cobrar', tone: 'warning' },
-  { id: 'movimiento', icon: '↔', title: 'Hacer un movimiento', description: 'Ingreso, abono o egreso', tone: 'info' },
+  { id: 'movimiento', icon: '↔', title: 'Hacer un movimiento', description: 'Entrada o salida de inventario', tone: 'info' },
   { id: 'reportes', icon: '▥', title: 'Reportes del mes', description: 'Resumen y exportación', tone: 'purple' },
 ];
 
 const sectionTitles = {
-  movimientos: ['Productos · Movimientos', 'Controla las ventas de yogures, cobros y gastos de insumos.'],
+  movimientos: ['Productos · Movimientos', 'Controla entradas y salidas de existencias por producto.'],
   ventas: ['Ventas', 'Controla las ventas de yogures, clientes y pagos del negocio.'],
   cuentas: ['Cuentas por cobrar', 'Da seguimiento a los pedidos de yogures pendientes de pago.'],
   reportes: ['Reportes del mes', 'Resumen general y exportación completa de datos en Excel.'],
@@ -94,8 +94,13 @@ function Overview({ kpis, activities, onQuickAction }) {
 }
 
 function ReceivablesSummary({ kpis, activities }) {
-  const creditSales = activities.filter((item) => item.type === 'Venta' && item.status === 'Pendiente');
-  const creditSalesAmount = creditSales.reduce((total, item) => total + item.amount, 0);
+  const creditSales = activities.filter(
+    (item) => item.type === 'Venta' && item.paid === 'credito' && item.status !== 'Anulada',
+  );
+  const creditSaleIds = new Set(creditSales.map((sale) => sale.id));
+  const creditSalesBalance = activities
+    .filter((item) => item.type === 'Cuenta por cobrar' && creditSaleIds.has(item.saleId))
+    .reduce((total, item) => total + item.amount, 0);
   const averageBalance = kpis.receivableCount > 0
     ? kpis.receivableAmount / kpis.receivableCount
     : 0;
@@ -119,7 +124,7 @@ function ReceivablesSummary({ kpis, activities }) {
       <KpiCard
         label="Ventas a crédito"
         value={creditSales.length}
-        detail={`${formatCurrency(creditSalesAmount)} por cobrar`}
+        detail={`${formatCurrency(creditSalesBalance)} por cobrar`}
         tone="danger"
         icon="▤"
       />
@@ -134,35 +139,70 @@ function ReceivablesSummary({ kpis, activities }) {
   );
 }
 
-function ActivitySection({ section, activities, kpis, onQuickAction, recentMovementId, recentSaleId, recentReceivableId, notify }) {
+function ActivitySection({
+  section,
+  activities,
+  movementRecords,
+  inventoryLoading,
+  inventoryError,
+  movementLoading,
+  movementError,
+  commercialLoading,
+  commercialError,
+  receivablePayments,
+  kpis,
+  onQuickAction,
+  onRegisterPayment,
+  recentMovementId,
+  recentSaleId,
+  recentReceivableId,
+  notify,
+}) {
   const [selectedSale, setSelectedSale] = useState(null);
   const [selectedReceivable, setSelectedReceivable] = useState(null);
   const [selectedReceivableDetails, setSelectedReceivableDetails] = useState(null);
   const [action, label] = sectionActions[section];
-  const filtered = useMemo(
-    () => activities.filter((item) => item.type === sectionFilters[section]),
-    [activities, section],
-  );
   const isMovements = section === 'movimientos';
   const isSales = section === 'ventas';
   const isReceivables = section === 'cuentas';
+  const filtered = useMemo(
+    () => isMovements
+      ? movementRecords
+      : activities.filter((item) => item.type === sectionFilters[section]),
+    [activities, isMovements, movementRecords, section],
+  );
 
   return (
     <>
       <div className="page-content">
         <PageHeading title={sectionTitles[section][0]} description={sectionTitles[section][1]}>
           {isMovements ? (
-            <button className="button movement-create-button" type="button" onClick={() => onQuickAction(action)}>
+            <button
+              className="button movement-create-button"
+              type="button"
+              onClick={() => onQuickAction(action)}
+              disabled={inventoryLoading || movementLoading || Boolean(movementError)}
+            >
               <ArrowLeftRight size={16} aria-hidden="true" />
               Registrar movimiento
             </button>
           ) : isSales ? (
-            <button className="button action-button action-button-create sales-create-button" type="button" onClick={() => onQuickAction(action)}>
+            <button
+              className="button action-button action-button-create sales-create-button"
+              type="button"
+              onClick={() => onQuickAction(action)}
+              disabled={inventoryLoading || Boolean(inventoryError) || commercialLoading || Boolean(commercialError)}
+            >
               <ShoppingCart size={16} aria-hidden="true" />
               Registrar venta
             </button>
           ) : isReceivables ? (
-            <button className="button action-button action-button-warning accounts-create-button" type="button" onClick={() => onQuickAction(action)}>
+            <button
+              className="button action-button action-button-warning accounts-create-button"
+              type="button"
+              onClick={() => onQuickAction(action)}
+              disabled={commercialLoading || Boolean(commercialError)}
+            >
               <Wallet size={16} aria-hidden="true" />
               Agregar cuenta
             </button>
@@ -170,20 +210,36 @@ function ActivitySection({ section, activities, kpis, onQuickAction, recentMovem
             <button className="button button-primary" type="button" onClick={() => onQuickAction(action)}>＋ {label}</button>
           )}
         </PageHeading>
-        {isReceivables && <ReceivablesSummary kpis={kpis} activities={activities} />}
+        {isReceivables && !commercialLoading && !commercialError && (
+          <ReceivablesSummary kpis={kpis} activities={activities} />
+        )}
         <section className="panel table-panel">
           <div className="panel-heading">
             <h2>
               {isMovements ? 'Movimientos del negocio' : isSales ? 'Ventas del negocio' : isReceivables ? 'Cartera de clientes' : sectionTitles[section][0]}
             </h2>
-            <p>{filtered.length} registros</p>
+            <p>
+              {isMovements && movementLoading || !isMovements && commercialLoading
+                ? 'Cargando…'
+                : `${filtered.length} registros`}
+            </p>
           </div>
-          {isMovements || isSales || isReceivables ? (
+          {isMovements && movementError ? (
+            <p className="form-error" role="alert">{movementError}</p>
+          ) : isMovements && movementLoading ? (
+            <p className="empty-state">Cargando movimientos…</p>
+          ) : !isMovements && commercialError ? (
+            <p className="form-error" role="alert">{commercialError}</p>
+          ) : !isMovements && commercialLoading ? (
+            <p className="empty-state">Cargando ventas y cuentas…</p>
+          ) : isMovements || isSales || isReceivables ? (
             <PaginatedRecordTable
               activities={filtered}
               pageSize={10}
               centered
               showMovementType={isMovements}
+              hideReference={isReceivables}
+              showCustomer={isReceivables}
               showWhatsApp={isReceivables}
               showReceivableActions={isReceivables}
               paginationLabel={
@@ -196,7 +252,11 @@ function ActivitySection({ section, activities, kpis, onQuickAction, recentMovem
               showSaleActions={isSales}
               onSendMessage={setSelectedReceivable}
               onViewDetails={setSelectedSale}
-              onViewReceivableDetails={setSelectedReceivableDetails}
+              onViewReceivableDetails={(account) => setSelectedReceivableDetails({
+                ...account,
+                payments: receivablePayments.filter((payment) => payment.receivable_id === account.id),
+              })}
+              onRegisterPayment={onRegisterPayment}
             />
           ) : (
             <RecordTable activities={filtered} />
@@ -514,7 +574,16 @@ export default function Dashboard({
   recentSaleId,
   recentReceivableId,
   inventoryProducts,
+  inventoryLoading,
+  inventoryError,
+  movementRecords,
+  movementLoading,
+  movementError,
+  commercialLoading,
+  commercialError,
+  receivablePayments,
   onQuickAction,
+  onRegisterPayment,
   notify,
   onExport,
   onCreateProduct,
@@ -528,6 +597,8 @@ export default function Dashboard({
     return (
       <InventoryPage
         products={inventoryProducts}
+        loading={inventoryLoading}
+        loadError={inventoryError}
         onCreate={onCreateProduct}
         onUpdate={onUpdateProduct}
         onDelete={onDeleteProducts}
@@ -539,8 +610,17 @@ export default function Dashboard({
       <ActivitySection
         section={section}
         activities={activities}
+        movementRecords={movementRecords}
+        inventoryLoading={inventoryLoading}
+        inventoryError={inventoryError}
+        movementLoading={movementLoading}
+        movementError={movementError}
+        commercialLoading={commercialLoading}
+        commercialError={commercialError}
+        receivablePayments={receivablePayments}
         kpis={kpis}
         onQuickAction={onQuickAction}
+        onRegisterPayment={onRegisterPayment}
         notify={notify}
         recentMovementId={recentMovementId}
         recentSaleId={recentSaleId}

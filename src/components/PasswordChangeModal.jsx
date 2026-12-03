@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Check, X } from 'lucide-react';
+import { getSupabaseClient } from '../lib/supabase.js';
 
 const passwordRules = [
-  { label: 'Al menos 12 caracteres', test: (value) => value.length >= 12 },
+  { label: 'Al menos 8 caracteres', test: (value) => value.length >= 8 },
   { label: 'Una letra mayúscula', test: (value) => /[A-Z]/.test(value) },
   { label: 'Una letra minúscula', test: (value) => /[a-z]/.test(value) },
   { label: 'Un número', test: (value) => /\d/.test(value) },
@@ -12,18 +13,22 @@ const passwordRules = [
 export default function PasswordChangeModal({ onClose, notify }) {
   const [newPassword, setNewPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmation, setShowConfirmation] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [updating, setUpdating] = useState(false);
+  const [submitError, setSubmitError] = useState('');
   const rulesPassed = passwordRules.every((rule) => rule.test(newPassword));
   const passwordsMatch = Boolean(confirmation) && newPassword === confirmation;
   const canContinue = rulesPassed && passwordsMatch;
 
   useEffect(() => {
     function handleKeyDown(event) {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape' && !updating) onClose();
     }
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+  }, [onClose, updating]);
 
   function handleSubmit(event) {
     event.preventDefault();
@@ -34,20 +39,37 @@ export default function PasswordChangeModal({ onClose, notify }) {
     setConfirming(true);
   }
 
-  function handleConfirm() {
-    notify('La clave no fue modificada: se necesita integrar autenticación segura en el servidor.', 'info');
-    onClose();
+  async function handleConfirm() {
+    if (!rulesPassed || !passwordsMatch) {
+      notify('Verifica que la clave tenga al menos 8 caracteres, cumpla los requisitos y ambas claves coincidan.', 'error');
+      setConfirming(false);
+      return;
+    }
+
+    setUpdating(true);
+    setSubmitError('');
+    try {
+      const { error } = await getSupabaseClient().auth.updateUser({ password: newPassword });
+      if (error) throw error;
+      notify('La clave se actualizó correctamente.', 'success');
+      onClose();
+    } catch (error) {
+      console.error('No se pudo actualizar la clave:', error);
+      setSubmitError(error.message || 'No se pudo actualizar la clave. Inténtalo nuevamente.');
+    } finally {
+      setUpdating(false);
+    }
   }
 
   return (
-    <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !updating) onClose(); }}>
       <section className="modal panel settings-password-modal" role="dialog" aria-modal="true" aria-labelledby="password-modal-title">
         <header className="modal-heading">
           <div>
             <h2 id="password-modal-title">{confirming ? 'Confirmar solicitud' : 'Cambiar clave'}</h2>
             <p>{confirming ? '¿Estás seguro de realizar esta acción?' : 'Crea una clave nueva y segura.'}</p>
           </div>
-          <button className="icon-button" type="button" aria-label="Cerrar modal" onClick={onClose}>
+          <button className="icon-button" type="button" aria-label="Cerrar modal" onClick={onClose} disabled={updating}>
             <X size={16} aria-hidden="true" />
           </button>
         </header>
@@ -55,30 +77,43 @@ export default function PasswordChangeModal({ onClose, notify }) {
         {confirming ? (
           <div className="modal-content">
             <p className="settings-security-notice">
-              La clave no se cambiará en este prototipo. Para aplicarla de forma segura, primero se debe conectar un servicio de autenticación en el servidor.
+              Se actualizará la clave de tu cuenta autenticada de forma segura.
             </p>
+            {submitError && <p className="form-error" role="alert">{submitError}</p>}
             <div className="modal-actions">
-              <button className="button action-button action-button-deselect" type="button" onClick={() => setConfirming(false)}>
+              <button className="button action-button action-button-deselect" type="button" onClick={() => setConfirming(false)} disabled={updating}>
                 Volver
               </button>
-              <button className="button action-button action-button-warning" type="button" onClick={handleConfirm}>
-                Confirmar solicitud
+              <button className="button action-button action-button-warning" type="button" onClick={handleConfirm} disabled={updating}>
+                {updating ? 'Actualizando…' : 'Confirmar cambio'}
               </button>
             </div>
           </div>
         ) : (
           <form className="modal-content" onSubmit={handleSubmit}>
             <p className="settings-security-notice">
-              El cambio real de clave requiere autenticación segura en el servidor; aquí solo puedes validar la nueva clave y revisar la confirmación.
+              Cambia la clave de tu cuenta actual. Debes cumplir todos los requisitos y confirmar ambas claves.
             </p>
             <label className="field">
               <span>Nueva clave</span>
-              <input
-                type="password"
-                autoComplete="new-password"
-                value={newPassword}
-                onChange={(event) => setNewPassword(event.target.value)}
-              />
+              <div className="password-field">
+                <input
+                  type={showNewPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  minLength={8}
+                  value={newPassword}
+                  onChange={(event) => setNewPassword(event.target.value)}
+                />
+                <button
+                  className="password-toggle"
+                  type="button"
+                  aria-label={showNewPassword ? 'Ocultar nueva clave' : 'Mostrar nueva clave'}
+                  aria-pressed={showNewPassword}
+                  onClick={() => setShowNewPassword((visible) => !visible)}
+                >
+                  {showNewPassword ? 'Ocultar' : 'Mostrar'}
+                </button>
+              </div>
             </label>
             <ul className="password-rules" aria-label="Requisitos de seguridad de la clave">
               {passwordRules.map((rule) => {
@@ -93,12 +128,24 @@ export default function PasswordChangeModal({ onClose, notify }) {
             </ul>
             <label className="field">
               <span>Confirmar nueva clave</span>
-              <input
-                type="password"
-                autoComplete="new-password"
-                value={confirmation}
-                onChange={(event) => setConfirmation(event.target.value)}
-              />
+              <div className="password-field">
+                <input
+                  type={showConfirmation ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  minLength={8}
+                  value={confirmation}
+                  onChange={(event) => setConfirmation(event.target.value)}
+                />
+                <button
+                  className="password-toggle"
+                  type="button"
+                  aria-label={showConfirmation ? 'Ocultar confirmación de clave' : 'Mostrar confirmación de clave'}
+                  aria-pressed={showConfirmation}
+                  onClick={() => setShowConfirmation((visible) => !visible)}
+                >
+                  {showConfirmation ? 'Ocultar' : 'Mostrar'}
+                </button>
+              </div>
               {confirmation && !passwordsMatch && <small className="form-error">Las claves no coinciden.</small>}
             </label>
             <div className="modal-actions">

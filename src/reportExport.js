@@ -222,6 +222,7 @@ export async function createReportWorkbook({
   });
 
   const sales = activities.filter((activity) => activity.type === 'Venta');
+  const activeSales = sales.filter((sale) => sale.status !== 'Anulada');
   const saleRows = sales.map((sale) => ({
     reference: sale.id,
     date: activityDate(sale, today),
@@ -250,11 +251,11 @@ export async function createReportWorkbook({
     totals: {
       reference: '',
       description: 'Total facturado',
-      amount: sales.reduce((total, sale) => total + sale.amount, 0),
+      amount: activeSales.reduce((total, sale) => total + sale.amount, 0),
     },
   });
 
-  const saleDetailRows = sales.flatMap((sale) => {
+  const saleDetailRows = activeSales.flatMap((sale) => {
     const date = activityDate(sale, today);
     if (!Array.isArray(sale.items) || !sale.items.length) {
       return [{

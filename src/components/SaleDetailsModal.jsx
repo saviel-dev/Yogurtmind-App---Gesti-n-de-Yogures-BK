@@ -190,6 +190,7 @@ export default function SaleDetailsModal({ sale, onClose, notify }) {
             <div><span>Fecha</span><strong>{sale.date}</strong></div>
             <div><span>Vendido a</span><strong>{customer}</strong></div>
             <div><span>Pago</span><strong>{payment}</strong></div>
+            <div><span>Estado</span><strong>{sale.status}</strong></div>
           </div>
           <div className="sale-detail-items">
             {items.map((item, index) => (
