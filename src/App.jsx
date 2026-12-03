@@ -87,6 +87,14 @@ export default function App() {
   const [session, setSession] = useState(null);
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState('');
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState(null);
+  const [isAppInstalled, setIsAppInstalled] = useState(() => (
+    typeof window !== 'undefined'
+    && (
+      window.matchMedia('(display-mode: standalone)').matches
+      || window.navigator.standalone === true
+    )
+  ));
   const [businessSettings, setBusinessSettings] = useState(() => {
     const savedSettings = readBusinessSettings();
     setActiveCurrencySymbol(savedSettings.currencySymbol);
@@ -309,6 +317,60 @@ export default function App() {
     const id = `${Date.now()}-${Math.random()}`;
     setToasts((current) => [...current, { id, message, type, ...options }]);
   }, []);
+
+  useEffect(() => {
+    function handleBeforeInstallPrompt(event) {
+      event.preventDefault();
+      setDeferredInstallPrompt(event);
+    }
+
+    function handleAppInstalled() {
+      setIsAppInstalled(true);
+      setDeferredInstallPrompt(null);
+      notify('Yogurtmind quedó instalada en este dispositivo.', 'success');
+    }
+
+    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    window.addEventListener('appinstalled', handleAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+      window.removeEventListener('appinstalled', handleAppInstalled);
+    };
+  }, [notify]);
+
+  async function handleInstallApp() {
+    if (isAppInstalled) {
+      notify('Yogurtmind ya está instalada en este dispositivo.', 'info');
+      return;
+    }
+
+    if (!deferredInstallPrompt) {
+      const isAppleMobile = /iPhone|iPad|iPod/i.test(window.navigator.userAgent)
+        || (window.navigator.platform === 'MacIntel' && window.navigator.maxTouchPoints > 1);
+      notify(
+        isAppleMobile
+          ? 'Para instalarla en iPhone o iPad, abre Yogurtmind en Safari, toca Compartir y elige “Añadir a pantalla de inicio”.'
+          : 'Para instalarla, abre el menú del navegador y selecciona “Instalar aplicación” o “Añadir a pantalla principal”.',
+        'info',
+      );
+      return;
+    }
+
+    const installPrompt = deferredInstallPrompt;
+    setDeferredInstallPrompt(null);
+    try {
+      await installPrompt.prompt();
+      const { outcome } = await installPrompt.userChoice;
+      if (outcome === 'accepted') {
+        notify('Se aceptó la instalación de Yogurtmind.', 'success');
+      } else {
+        notify('La instalación fue cancelada.', 'info');
+      }
+    } catch (error) {
+      console.error('No se pudo iniciar la instalación de Yogurtmind:', error);
+      notify(error.message || 'No se pudo iniciar la instalación.', 'error');
+    }
+  }
 
   async function handleLogin(email, password, remember30Days) {
     if (!String(email || '').trim() || !String(password || '').trim()) {
@@ -679,6 +741,9 @@ export default function App() {
                 fullName={session.user.user_metadata?.full_name || ''}
                 businessSettings={businessSettings}
                 onSaveBusinessSettings={handleSaveBusinessSettings}
+                canInstallApp={Boolean(deferredInstallPrompt)}
+                isAppInstalled={isAppInstalled}
+                onInstallApp={handleInstallApp}
                 kpis={currentKpis}
                 activities={activities}
                 recentMovementId={recentMovementId}

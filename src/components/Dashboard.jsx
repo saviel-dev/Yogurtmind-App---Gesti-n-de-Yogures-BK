@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeftRight, Building2, FileSpreadsheet, ImagePlus, KeyRound, Mail, Save, ShoppingCart, Trash2, UserRound, Wallet } from 'lucide-react';
+import { ArrowLeftRight, Building2, Download, FileSpreadsheet, ImagePlus, KeyRound, Mail, Save, ShoppingCart, Smartphone, Trash2, UserRound, Wallet } from 'lucide-react';
 import { formatCurrency, getActiveCurrencySymbol, getMonthlySalesData } from '../data.js';
 import ActivityTable, { PaginatedRecordTable, RecordTable } from './ActivityTable.jsx';
 import InventoryPage from './InventoryPage.jsx';
@@ -389,7 +389,16 @@ function ReportsPage({ kpis, activities, onExport }) {
   );
 }
 
-function SettingsPage({ email, fullName, settings, onSaveSettings, notify }) {
+function SettingsPage({
+  email,
+  fullName,
+  settings,
+  onSaveSettings,
+  canInstallApp,
+  isAppInstalled,
+  onInstallApp,
+  notify,
+}) {
   const [draft, setDraft] = useState(settings);
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
   const logoInput = useRef(null);
@@ -527,6 +536,34 @@ function SettingsPage({ email, fullName, settings, onSaveSettings, notify }) {
 
         <section className="panel settings-card">
           <header className="settings-card-heading">
+            <span className="settings-card-icon"><Smartphone size={18} aria-hidden="true" /></span>
+            <div>
+              <h2>Instalar como aplicación</h2>
+              <p>Agrega Yogurtmind a tu dispositivo para abrirla desde la pantalla de inicio.</p>
+            </div>
+          </header>
+          <div className="settings-form-footer">
+            <span className="muted">
+              {isAppInstalled
+                ? 'La aplicación ya está instalada.'
+                : canInstallApp
+                  ? 'La instalación está disponible en este navegador.'
+                  : 'También puedes instalarla desde el menú del navegador.'}
+            </span>
+            <button
+              className="button button-primary"
+              type="button"
+              onClick={onInstallApp}
+              disabled={isAppInstalled}
+            >
+              <Download size={15} aria-hidden="true" />
+              {isAppInstalled ? 'Aplicación instalada' : canInstallApp ? 'Instalar aplicación' : 'Cómo instalar'}
+            </button>
+          </div>
+        </section>
+
+        <section className="panel settings-card">
+          <header className="settings-card-heading">
             <span className="settings-card-icon"><UserRound size={18} aria-hidden="true" /></span>
             <div>
               <h2>Perfil actual</h2>
@@ -568,6 +605,9 @@ export default function Dashboard({
   fullName,
   businessSettings,
   onSaveBusinessSettings,
+  canInstallApp,
+  isAppInstalled,
+  onInstallApp,
   kpis,
   activities,
   recentMovementId,
@@ -635,6 +675,9 @@ export default function Dashboard({
       fullName={fullName}
       settings={businessSettings}
       onSaveSettings={onSaveBusinessSettings}
+      canInstallApp={canInstallApp}
+      isAppInstalled={isAppInstalled}
+      onInstallApp={onInstallApp}
       notify={notify}
     />
   );
