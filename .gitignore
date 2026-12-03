@@ -1,0 +1,24 @@
+# Dependencias
+node_modules/
+
+# Salida de compilación y pruebas
+dist/
+dist-ssr/
+coverage/
+
+# Variables de entorno locales (conservar la plantilla de ejemplo)
+.env
+.env.*
+!.env.sample
+
+# Cachés y registros de herramientas locales
+.vite/
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# Archivos del editor y del sistema operativo
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
