@@ -10,7 +10,7 @@ function ProductForm({ product, onClose, onSave }) {
   const [values, setValues] = useState({
     name: product?.name ?? '',
     stock: product ? String(product.stock) : '',
-    price: product ? String(product.price) : '1000',
+    price: product ? String(product.price) : '',
   });
   const stock = Number(values.stock);
   const price = Number(values.price);
@@ -47,7 +47,7 @@ function ProductForm({ product, onClose, onSave }) {
             <span>Producto</span>
             <input
               name="name"
-              placeholder="Ej. Cable UTP Cat6"
+              placeholder="Nombre del producto"
               maxLength={100}
               value={values.name}
               onChange={(event) => setValues((current) => ({ ...current, name: event.target.value }))}
@@ -61,7 +61,7 @@ function ProductForm({ product, onClose, onSave }) {
               type="number"
               min="0"
               step="1"
-              placeholder="Ej. 25"
+              placeholder="Cantidad de unidades"
               value={values.stock}
               onChange={(event) => setValues((current) => ({ ...current, stock: event.target.value }))}
               onWheel={(event) => event.currentTarget.blur()}
@@ -74,7 +74,7 @@ function ProductForm({ product, onClose, onSave }) {
               type="number"
               min="0"
               step="0.01"
-              placeholder="1000"
+              placeholder="Precio unitario"
               value={values.price}
               onChange={(event) => setValues((current) => ({ ...current, price: event.target.value }))}
               onWheel={(event) => event.currentTarget.blur()}

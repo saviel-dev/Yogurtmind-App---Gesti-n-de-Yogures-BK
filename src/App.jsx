@@ -8,12 +8,9 @@ import ToastContainer from './components/ToastContainer.jsx';
 import { createReportWorkbook } from './reportExport.js';
 import {
   clearSession,
-  DEMO_FULL_NAME,
+  emptyKpis,
   formatCurrency,
   getCustomerName,
-  initialActivities,
-  initialKpis,
-  inventory,
   mergeReceivableDescription,
   normalizeCustomerName,
   readSession,
@@ -78,13 +75,17 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [modalAction, setModalAction] = useState(null);
   const [pendingReceivable, setPendingReceivable] = useState(null);
-  const [kpis, setKpis] = useState(initialKpis);
-  const [activities, setActivities] = useState(initialActivities);
+  const [kpis, setKpis] = useState(emptyKpis);
+  const [activities, setActivities] = useState([]);
   const [recentMovementId, setRecentMovementId] = useState(null);
   const [recentSaleId, setRecentSaleId] = useState(null);
   const [recentReceivableId, setRecentReceivableId] = useState(null);
-  const [inventoryProducts, setInventoryProducts] = useState(inventory);
+  const [inventoryProducts, setInventoryProducts] = useState([]);
   const [toasts, setToasts] = useState([]);
+  const currentKpis = {
+    ...kpis,
+    lowStockCount: inventoryProducts.filter((product) => product.stock < 10).length,
+  };
 
   useEffect(() => {
     document.title = `${businessSettings.businessName} — Gestión comercial`;
@@ -366,7 +367,7 @@ export default function App() {
   async function exportReport() {
     try {
       const workbookContent = await createReportWorkbook({
-        kpis,
+        kpis: currentKpis,
         activities,
         inventoryProducts,
         email: session?.email,
@@ -431,10 +432,10 @@ export default function App() {
               <Dashboard
                 section={section}
                 email={session.email}
-                fullName={DEMO_FULL_NAME}
+                fullName={session.fullName || ''}
                 businessSettings={businessSettings}
                 onSaveBusinessSettings={handleSaveBusinessSettings}
-                kpis={kpis}
+                kpis={currentKpis}
                 activities={activities}
                 recentMovementId={recentMovementId}
                 recentSaleId={recentSaleId}
@@ -453,7 +454,7 @@ export default function App() {
       )}
       <ActionModal
         action={modalAction}
-        kpis={kpis}
+        kpis={currentKpis}
         products={inventoryProducts}
         onClose={closeModal}
         onSubmit={handleModalSubmit}

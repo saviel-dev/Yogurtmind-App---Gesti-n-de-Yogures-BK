@@ -22,3 +22,6 @@ pnpm-debug.log*
 *.swp
 .DS_Store
 Thumbs.db
+
+# Archivos temporales
+notas.md

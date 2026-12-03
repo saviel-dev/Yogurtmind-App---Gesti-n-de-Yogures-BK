@@ -1,6 +1,5 @@
 export const DEMO_EMAIL = 'correo@gmail.com';
 export const DEMO_PASSWORD = 'clave1234';
-export const DEMO_FULL_NAME = 'Julian Herrera';
 export const SESSION_KEY = 'supagestor_session_v1';
 export const BUSINESS_SETTINGS_KEY = 'yogurtmind_business_settings_v1';
 export const ITEMS_PER_PAGE = 6;
@@ -42,44 +41,14 @@ export function setActiveCurrencySymbol(symbol) {
 
 export const getActiveCurrencySymbol = () => activeCurrencySymbol;
 
-export const initialKpis = {
-  receivableAmount: 4850,
-  receivableCount: 12,
-  salesCount: 148,
-  salesAmount: 18420,
-  collectedAmount: 13570,
-  lowStockCount: 7,
+export const emptyKpis = {
+  receivableAmount: 0,
+  receivableCount: 0,
+  salesCount: 0,
+  salesAmount: 0,
+  collectedAmount: 0,
+  lowStockCount: 0,
 };
-
-export const initialActivities = [
-  { id: 'VNT-1048', type: 'Venta', description: 'Pedido mayorista de yogures surtidos — Ana Pérez', date: 'Hoy, 19:20', status: 'Completado', amount: 640, sign: '+' },
-  { id: 'CXC-0312', type: 'Cuenta por cobrar', description: 'Ana Pérez — Pedido de yogures a 15 días', date: 'Hoy, 17:45', status: 'Pendiente', amount: 1120, sign: '' },
-  { id: 'MOV-0891', type: 'Movimiento', description: 'Abono por venta de yogures vía transferencia', date: 'Hoy, 15:10', status: 'Verificado', amount: 480, sign: '+' },
-  { id: 'VNT-1047', type: 'Venta', description: 'Venta en mostrador — yogures de fresa y durazno', date: 'Hoy, 12:30', status: 'Completado', amount: 215.5, sign: '+' },
-  { id: 'MOV-0890', type: 'Movimiento', description: 'Compra de envases y etiquetas para yogur', date: 'Hoy, 10:05', status: 'Egreso', amount: 65, sign: '-' },
-  { id: 'CXC-0311', type: 'Cuenta por cobrar', description: 'Bodega San Rafael — Crédito semanal de yogures', date: 'Ayer, 18:40', status: 'Pendiente', amount: 790, sign: '' },
-  { id: 'VNT-1046', type: 'Venta', description: 'Pedido de yogures naturales para cafetería', date: 'Ayer, 16:15', status: 'Completado', amount: 1340, sign: '+' },
-  { id: 'MOV-0889', type: 'Movimiento', description: 'Cobro de pedido de yogur a crédito', date: 'Ayer, 14:22', status: 'Verificado', amount: 350, sign: '+' },
-  { id: 'VNT-1045', type: 'Venta', description: 'Venta al detal — 3 yogures artesanales', date: 'Ayer, 11:08', status: 'Completado', amount: 94, sign: '+' },
-  { id: 'CXC-0310', type: 'Cuenta por cobrar', description: 'Restaurante El Sabor — Lote de yogures artesanales', date: 'Dom, 17:50', status: 'Pendiente', amount: 430, sign: '' },
-  { id: 'MOV-0888', type: 'Movimiento', description: 'Compra de leche y fermentos para producción', date: 'Dom, 13:30', status: 'Egreso', amount: 220, sign: '-' },
-  { id: 'VNT-1044', type: 'Venta', description: 'Pedido mixto — yogures naturales y frutales', date: 'Sáb, 18:05', status: 'Completado', amount: 525, sign: '+' },
-  { id: 'MOV-0887', type: 'Movimiento', description: 'Ajuste de stock de yogures de fresa', date: 'Sáb, 15:40', status: 'Alerta', amount: 0, sign: '' },
-  { id: 'VNT-1043', type: 'Venta', description: 'Entrega de yogur natural a Panadería La Espiga', date: 'Sáb, 10:15', status: 'Completado', amount: 310, sign: '+' },
-  { id: 'CXC-0309', type: 'Cuenta por cobrar', description: 'Panadería La Espiga — Pedido de yogur natural', date: 'Vie, 16:55', status: 'Pendiente', amount: 610, sign: '' },
-  { id: 'MOV-0886', type: 'Movimiento', description: 'Ingreso por ventas de yogur en feria local', date: 'Vie, 14:00', status: 'Verificado', amount: 890.5, sign: '+' },
-  { id: 'VNT-1042', type: 'Venta', description: 'Pedido corporativo de yogures individuales', date: 'Vie, 11:25', status: 'Completado', amount: 745, sign: '+' },
-  { id: 'MOV-0885', type: 'Movimiento', description: 'Pago de transporte para entregas de yogur', date: 'Jue, 17:10', status: 'Egreso', amount: 115, sign: '-' },
-];
-
-export const inventory = [
-  { id: '583104', name: 'Yogur de fresa (vaso 200 g)', stock: 30, price: 1000 },
-  { id: '716928', name: 'Yogur de arequipe (vaso 200 g)', stock: 24, price: 1000 },
-  { id: '204673', name: 'Yogur de durazno (vaso 200 g)', stock: 18, price: 1000 },
-  { id: '938451', name: 'Yogur natural (vaso 200 g)', stock: 22, price: 1000 },
-  { id: '450287', name: 'Yogur de mora (vaso 200 g)', stock: 15, price: 1000 },
-  { id: '671539', name: 'Yogur de piña (vaso 200 g)', stock: 12, price: 1000 },
-];
 
 export const formatCurrency = (amount, symbol = activeCurrencySymbol) =>
   `${symbol} ${new Intl.NumberFormat('es-VE', {

@@ -365,10 +365,10 @@ export default function ActionModal({ action, kpis, products, onClose, onSubmit,
               <input
                 name="description"
                 placeholder={action === 'movimiento'
-                  ? 'Ej. Venta de 2 yogures de fresa'
+                  ? 'Describe el movimiento'
                   : action === 'cuenta'
-                    ? 'Ej. Ana Pérez — Pedido de yogures a crédito'
-                    : 'Ej. Distribuidora Sur — Factura #905'}
+                    ? 'Nombre del cliente y detalle de la cuenta'
+                    : 'Nombre del cliente o detalle de la venta'}
                 autoFocus
                 onChange={handleFormChange}
               />
@@ -405,7 +405,7 @@ export default function ActionModal({ action, kpis, products, onClose, onSubmit,
                 type="number"
                 step="0.01"
                 min="0.01"
-                placeholder="250.00"
+                placeholder="Monto"
                 onWheel={(event) => event.currentTarget.blur()}
                 onChange={handleFormChange}
               />

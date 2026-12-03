@@ -476,7 +476,7 @@ function SettingsPage({ email, fullName, settings, onSaveSettings, notify }) {
           <div className="settings-profile-list">
             <div className="settings-profile-row">
               <span className="settings-profile-icon"><UserRound size={16} aria-hidden="true" /></span>
-              <div><small>Nombre completo</small><strong>{fullName}</strong></div>
+              <div><small>Nombre completo</small><strong>{fullName || 'Sin nombre configurado'}</strong></div>
             </div>
             <div className="settings-profile-row">
               <span className="settings-profile-icon"><Mail size={16} aria-hidden="true" /></span>
